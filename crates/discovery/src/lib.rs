@@ -163,7 +163,8 @@ pub fn build_announcement(info: &DeviceInfo, ip: Ipv4Addr, ttl: u32) -> Vec<u8> 
     let instance = format!("LanLink-{}", info.name);
     let fqdn = format!("{}.{}", instance, SERVICE_TYPE);
     let hostname = instance.clone();
-    let mut srv = vec![0u8; 6];
+    // SRV RDATA: priority(2) weight(2) port(2) target
+    let mut srv = vec![0u8, 0, 0, 0, (info.port >> 8) as u8, info.port as u8];
     srv.extend_from_slice(&encode_name(&hostname));
     let records = [
         build_rr(SERVICE_TYPE, T_PTR, ttl, &encode_name(&fqdn), false),
