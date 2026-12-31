@@ -158,7 +158,7 @@ impl NackTracker {
             .map(|(&seq, &(first_seen, _))| (seq, first_seen))
             .collect();
         if candidates.is_empty() { return Vec::new(); }
-        candidates.sort_by_key(|x| x.1);
+        candidates.sort_by_key(|x| (x.1, x.0));
         self.last_nack_ms = now_ms;
         let out: Vec<u16> = candidates.into_iter().take(NACK_MAX_SEQS).map(|x| x.0).collect();
         for seq in &out {

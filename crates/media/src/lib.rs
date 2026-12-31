@@ -55,7 +55,8 @@ pub struct MediaChannel {
     epoch: u16,
     tx_seq: u64,
     rx_replay: ReplayWindow,
-    srtp: srtp::SrtpContext,
+    video_srtp: srtp::SrtpContext,
+    audio_srtp: srtp::SrtpContext,
     rtp_seq: u16,
     audio_rtp_seq: u16,
     mtu: usize,
@@ -83,7 +84,9 @@ impl MediaChannel {
             .map_err(|e| MediaError::Crypto(e.to_string()))?;
         Ok(Self {
             sock, peer: None, dtls: session.dtls, epoch: 0, tx_seq: 0,
-            rx_replay: ReplayWindow::default(), srtp: srtp::SrtpContext::new(session.srtp),
+            rx_replay: ReplayWindow::default(),
+            video_srtp: srtp::SrtpContext::new(session.srtp.clone()),
+            audio_srtp: srtp::SrtpContext::new(session.srtp),
             rtp_seq: 1, audio_rtp_seq: 1, mtu: mtu.max(200),
             reassembler: NaluReassembler::default(), last_sps: None, last_pps: None,
             video_rtx: RtxCache::new(RTX_MAX_CACHE),
@@ -115,7 +118,11 @@ impl MediaChannel {
         } else {
             self.video_rtx.store(seq, rtp.clone(), timestamp, now_ms());
         }
-        let srtp_pkt = self.srtp.protect(&rtp)?;
+        let srtp_pkt = if is_audio {
+            self.audio_srtp.protect(&rtp)?
+        } else {
+            self.video_srtp.protect(&rtp)?
+        };
         let record = dtls::seal(
             RECORD_APPLICATION, self.epoch, self.tx_seq, &srtp_pkt,
             &self.dtls.tx_enc, &self.dtls.tx_mac, &self.dtls.tx_iv,
@@ -180,7 +187,11 @@ impl MediaChannel {
             };
             if let Some(rtp) = cached {
                 let peer = self.peer.ok_or_else(|| MediaError::Malformed("未设置对端地址".into()))?;
-                let srtp_pkt = self.srtp.protect(&rtp)?;
+                let srtp_pkt = if fb.is_audio {
+                    self.audio_srtp.protect(&rtp)?
+                } else {
+                    self.video_srtp.protect(&rtp)?
+                };
                 let record = dtls::seal(RECORD_APPLICATION, self.epoch, self.tx_seq, &srtp_pkt,
                     &self.dtls.tx_enc, &self.dtls.tx_mac, &self.dtls.tx_iv)?;
                 self.tx_seq += 1;
@@ -243,7 +254,13 @@ impl MediaChannel {
                 Err(e) => return Err(e),
             };
             if record.kind != RECORD_APPLICATION { continue; }
-            let rtp = self.srtp.unprotect(&record.plaintext)?;
+            // SRTP ROC/重放窗口按 SSRC 独立维护：先看明文 RTP 头的 PT 选择视频或音频上下文
+            let pt = record.plaintext.get(1).map(|b| b & 0x7F).unwrap_or(0);
+            let rtp = if pt == RTP_PT_OPUS {
+                self.audio_srtp.unprotect(&record.plaintext)?
+            } else {
+                self.video_srtp.unprotect(&record.plaintext)?
+            };
             let (hdr, off) = RtpHeader::parse(&rtp)?;
             if hdr.payload_type == RTP_PT_OPUS {
                 let _ = self.audio_nack.on_packet(hdr.seq, now);
