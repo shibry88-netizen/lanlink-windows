@@ -10,7 +10,7 @@ pub mod srtp;
 pub mod switch;
 
 use dtls::{DtlsKeys, MediaError, ReplayWindow, RECORD_APPLICATION};
-use rtp::{build_rtp, split_annex_b, NaluReassembler, RtpHeader};
+use rtp::{build_rtp, split_annex_b, NaluReassembler, RtpHeader, DEFAULT_MTU};
 use srtp::SrtpKeys;
 use rtx::{MediaFeedback, NackTracker, RtxCache, NACK_INTERVAL_MS, NACK_WAIT_MS, RTX_MAX_CACHE};
 use std::collections::{HashSet, VecDeque};
