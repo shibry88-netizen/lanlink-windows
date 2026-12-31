@@ -1,0 +1,15 @@
+[package]
+name = "lanlink-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LanLink Windows agent: discovery, pairing, control service and input injection"
+
+[[bin]]
+name = "lanlink-agent"
+path = "src/main.rs"
+
+[dependencies]
+lanlink-core = { path = "../core" }
+lanlink-discovery = { path = "../discovery" }
+lanlink-media = { path = "../media" }

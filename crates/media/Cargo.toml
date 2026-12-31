@@ -1,0 +1,9 @@
+[package]
+name = "lanlink-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DTLS-profile record layer, RFC 3711 SRTP, RTP/H.264 framing and crypto primitives"
+
+[dependencies]
+lanlink-core = { path = "../core" }

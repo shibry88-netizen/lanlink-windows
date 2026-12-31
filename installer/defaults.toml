@@ -1,0 +1,13 @@
+# LanLink 默认配置（安装程序写入 %APPDATA%\LanLink\config.toml）
+# 首次启动时 Agent 会把 device_name 占位值替换为真实计算机名
+device_name = "Windows-PC"
+port = 47830
+mdns_enabled = true
+lan_only = true
+auto_start_agent = true
+start_with_windows = false
+clipboard_read = true
+clipboard_auto_sync = false
+input_enabled = true
+minimize_to_tray = true
+log_level = "warn"

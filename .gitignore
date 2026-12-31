@@ -1,0 +1,12 @@
+# Cargo 构建产物
+/target/
+**/*.rs.bk
+*.pdb
+
+# 安装程序输出
+/installer/output/
+
+# 本地环境
+.DS_Store
+Thumbs.db
+*.log

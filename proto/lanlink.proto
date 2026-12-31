@@ -1,0 +1,366 @@
+syntax = "proto3";
+
+package lanlink.v1;
+
+option go_package = "lanlink/proto/v1;lanlinkv1";
+
+// ============================================================
+// 会话握手与认证（承载于 DTLS / QUIC 可靠有序控制通道）
+// ============================================================
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_CONTROLLER = 1;
+  ROLE_AGENT = 2;
+}
+
+enum Platform {
+  PLATFORM_UNSPECIFIED = 0;
+  PLATFORM_WINDOWS = 1;
+  PLATFORM_MACOS = 2;
+  PLATFORM_ANDROID = 3;
+  PLATFORM_IOS = 4;
+}
+
+message Capabilities {
+  bool can_capture_screen = 1;
+  bool can_inject_input = 2;
+  bool can_capture_audio = 3;
+  bool can_sync_clipboard = 4;
+  repeated string video_codecs = 5;      // "H264", "H265", "AV1"
+  repeated string chroma_formats = 6;    // "420", "444"
+  repeated uint32 max_resolutions = 7;   // [width, height, ...]
+  uint32 max_fps = 8;
+  bool hardware_encoder = 9;
+  bool hardware_decoder = 10;
+}
+
+message ConnectRequest {
+  uint32 protocol_version = 1;
+  string device_id = 2;                  // Ed25519 公钥指纹
+  string device_name = 3;
+  Platform platform = 4;
+  Role role = 5;
+  bytes ephemeral_x25519_pub = 6;
+  bytes pin_salt = 7;
+  bytes pin_hash = 8;                    // HKDF(pin, salt), 首次配对使用
+  bytes session_ticket = 9;              // 已信任设备快速重连
+  Capabilities capabilities = 10;
+}
+
+message ConnectResponse {
+  bool accepted = 1;
+  string reject_reason = 2;
+  string device_id = 3;
+  string device_name = 4;
+  Platform platform = 5;
+  bytes ephemeral_x25519_pub = 6;
+  bytes sas_code = 7;                    // 4 位短认证码，界面展示供用户比对
+  bytes ed25519_signature = 8;           // 对 (pub_A || session_key_hash) 签名
+  Capabilities capabilities = 9;
+}
+
+message PermissionGrant {
+  bool view = 1;
+  bool input = 2;
+  bool clip_read = 3;
+  bool clip_write = 4;
+  bool file_transfer = 5;
+  bool audio_play = 6;
+}
+
+// ============================================================
+// 音视频参数协商与自适应控制
+// ============================================================
+
+enum VideoProfile {
+  VIDEO_PROFILE_UNSPECIFIED = 0;
+  VIDEO_H264_420 = 1;
+  VIDEO_H264_444 = 2;
+  VIDEO_H265_420 = 3;
+  VIDEO_H265_444 = 4;
+  VIDEO_AV1_420 = 5;
+  VIDEO_AV1_444 = 6;
+}
+
+enum DegradationPreference {
+  DEGRADATION_BALANCED = 0;
+  DEGRADATION_MAINTAIN_RESOLUTION = 1;   // 桌面文字场景默认
+  DEGRADATION_MAINTAIN_FRAMETIME = 2;
+}
+
+message DisplayInfo {
+  uint32 display_id = 1;
+  int32 origin_x = 2;
+  int32 origin_y = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  double dpi_scale = 6;
+  bool is_primary = 7;
+}
+
+message VideoConfig {
+  uint32 width = 1;
+  uint32 height = 2;
+  uint32 fps = 3;
+  uint32 target_bitrate_bps = 4;
+  uint32 max_bitrate_bps = 5;
+  VideoProfile profile = 6;
+  uint32 gop_seconds = 7;
+  uint32 max_qp = 8;                     // <= 28 保证文字锐度
+  DegradationPreference degradation = 9;
+  repeated DisplayInfo displays = 10;    // 虚拟桌面包围盒，供绝对坐标映射
+}
+
+message VideoConfigAck {
+  uint32 applied_seq = 1;
+  bool keyframe_requested = 2;
+  uint32 actual_width = 3;
+  uint32 actual_height = 4;
+  uint32 actual_fps = 5;
+}
+
+message TelemetryReport {
+  uint64 timestamp_us = 1;
+  uint32 capture_ms = 2;
+  uint32 encode_ms = 3;
+  uint32 decode_ms = 4;
+  uint32 rendered_fps = 5;
+  uint32 target_fps = 6;
+  uint64 estimated_bwe_bps = 7;
+  uint64 actual_bitrate_bps = 8;
+  uint32 rtt_ms = 9;
+  double loss_ratio = 10;
+  uint32 jitter_ms = 11;
+  uint32 freeze_count = 12;
+  bool hardware_encoder = 13;
+  bool hardware_decoder = 14;
+  double cpu_usage = 15;
+}
+
+// ============================================================
+// 输入控制（HID scancode + Unicode 文本 + 归一化坐标）
+// ============================================================
+
+message ModifierState {
+  bool shift = 1;
+  bool ctrl = 2;
+  bool alt = 3;
+  bool meta = 4;
+}
+
+message KeyEvent {
+  uint32 hid_usage = 1;                  // USB HID keyboard usage page 0x07
+  uint32 scancode = 2;                   // 平台无关逻辑扫描码
+  ModifierState modifiers = 3;
+  bool down = 4;
+  string unicode_text = 5;               // 非空时走 Unicode 直注（中文/IME）
+}
+
+enum MouseMode {
+  MOUSE_MODE_UNSPECIFIED = 0;
+  MOUSE_MODE_ABSOLUTE = 1;
+  MOUSE_MODE_RELATIVE = 2;
+}
+
+message MouseEvent {
+  MouseMode mode = 1;
+  double x_norm = 2;                     // [0.0, 1.0] 相对虚拟桌面或视口
+  double y_norm = 3;
+  int32 dx = 4;                          // 相对模式增量（像素）
+  int32 dy = 5;
+  uint32 buttons = 6;                    // bit0 左, bit1 右, bit2 中, bit3/4 侧键
+  int32 wheel_delta_x = 7;
+  int32 wheel_delta_y = 8;
+  ModifierState modifiers = 9;
+}
+
+enum TouchType {
+  TOUCH_TYPE_UNSPECIFIED = 0;
+  TOUCH_TYPE_DOWN = 1;
+  TOUCH_TYPE_MOVE = 2;
+  TOUCH_TYPE_UP = 3;
+  TOUCH_TYPE_CANCEL = 4;
+}
+
+message TouchEvent {
+  uint32 pointer_id = 1;
+  TouchType type = 2;
+  double x_norm = 3;
+  double y_norm = 4;
+  double pressure = 5;
+  double tilt_x = 6;
+  double tilt_y = 7;
+}
+
+enum GestureType {
+  GESTURE_UNSPECIFIED = 0;
+  GESTURE_TWO_FINGER_SCROLL = 1;
+  GESTURE_PINCH_ZOOM = 2;
+  GESTURE_TWO_FINGER_TAP = 3;
+  GESTURE_THREE_FINGER_SWIPE = 4;
+  GESTURE_LONG_PRESS_DRAG = 5;
+}
+
+message GestureEvent {
+  GestureType type = 1;
+  double dx_norm = 2;
+  double dy_norm = 3;
+  double scale = 4;
+  double x_norm = 5;
+  double y_norm = 6;
+}
+
+enum ClipboardKeyAction {
+  CLIPBOARD_KEY_UNSPECIFIED = 0;
+  CLIPBOARD_KEY_COPY = 1;
+  CLIPBOARD_KEY_CUT = 2;
+  CLIPBOARD_KEY_PASTE = 3;
+  CLIPBOARD_KEY_SELECT_ALL = 4;
+}
+
+message InputEvent {
+  uint64 seq = 1;
+  uint64 timestamp_us = 2;
+  oneof kind {
+    KeyEvent key = 3;
+    MouseEvent mouse = 4;
+    TouchEvent touch = 5;
+    GestureEvent gesture = 6;
+    ClipboardKeyAction clipboard_key = 7;
+    bool release_all = 8;                // 失焦/断线时释放所有按键与修饰键
+  }
+}
+
+// ============================================================
+// 剪贴板：只读快照 + 手动推送 + 可选双向同步
+// ============================================================
+
+message ClipboardOwner {
+  string session_id = 1;
+  string device_id = 2;
+  bytes content_hash = 3;                // SHA-256，用于本地回环抑制
+}
+
+message ClipboardItem {
+  uint64 seq = 1;
+  uint64 timestamp_us = 2;
+  repeated string formats = 3;           // "text/plain", "text/html", "image/png", "file/uri-list"
+  string text = 4;
+  bytes image_png = 5;
+  string html = 6;
+  repeated string file_uris = 7;
+  uint32 byte_size = 8;
+  bytes content_hash = 9;
+  ClipboardOwner owner = 10;             // 非空且匹配本端时丢弃，防止回环
+}
+
+message ClipboardInspectRequest {
+  repeated string formats = 1;           // 为空表示请求全部交集格式
+}
+
+message ClipboardInspectResponse {
+  bool accepted = 1;
+  string reject_reason = 2;
+  ClipboardItem item = 3;                // null 表示被控端剪贴板为空
+}
+
+message ClipboardSyncRequest {
+  bool enable = 1;
+  bool text_only = 2;
+  uint32 max_bytes = 3;                  // 超过则弹窗询问或转文件通道
+}
+
+message ClipboardSyncEvent {
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_UPDATE = 1;
+    ACTION_PAUSED = 2;
+    ACTION_RESUMED = 3;
+  }
+  Action action = 1;
+  ClipboardItem item = 2;
+}
+
+// ============================================================
+// 弱网反馈、RTX/NACK、多通道切换与恢复确认
+// ============================================================
+
+enum MediaKind {
+  MEDIA_KIND_UNSPECIFIED = 0;
+  MEDIA_KIND_VIDEO = 1;
+  MEDIA_KIND_AUDIO = 2;
+}
+
+// 经加密控制信道传输的接收端反馈（承载 NACK 与弱网观测量）
+message MediaFeedback {
+  MediaKind kind = 1;
+  repeated uint32 nack_seqs = 2;         // 丢失的 RTP 序列号，请求 RTX 重传
+  uint32 rtt_ms = 3;
+  uint32 jitter_ms = 4;
+  double loss_ratio = 5;                 // 含重传后的残余丢包率
+  uint32 freeze_count = 6;
+  uint32 rendered_fps = 7;
+  uint64 bwe_bps = 8;
+  uint32 decode_ms = 9;
+  uint32 active_channel_id = 10;
+}
+
+// 主备通道热备切换指令（make-before-break）
+message ChannelSwitchRequest {
+  uint32 target_channel_id = 1;
+  uint32 epoch = 2;
+  bool make_before_break = 3;
+  uint32 overlap_ms = 4;                 // 双发窗口时长，默认 200ms
+  bool require_keyframe = 5;             // 切换时请求 IDR 关键帧
+}
+
+// 网络恢复稳定后向控制端发起的确认请求（绝不自动恢复）
+message RecoveryPrompt {
+  uint32 preferred_level = 1;            // 用户原设置的档位
+  uint32 active_level = 2;               // 当前降级档位
+  uint32 stable_seconds = 3;
+  uint64 bwe_bps = 4;
+  double loss_ratio = 5;
+  uint32 rtt_ms = 6;
+  uint32 prompt_id = 7;                  // 幂等 ID，防重复弹窗
+}
+
+// 用户对恢复弹窗的明确答复
+message RecoveryDecision {
+  uint32 prompt_id = 1;
+  bool accept = 2;                       // true=恢复原设置；false=保持当前档位
+  uint32 requested_level = 3;            // accept=false 时保持当前档位
+  enum DeclineMode {
+    DECLINE_KEEP_FOR_SESSION = 0;        // 本次降级周期不再提示
+    DECLINE_SILENT = 1;                  // 静默保持，允许手动恢复
+  }
+  DeclineMode decline_mode = 4;
+}
+
+// ============================================================
+// 顶层控制信封
+// ============================================================
+
+message ControlEnvelope {
+  uint64 seq = 1;
+  uint64 timestamp_us = 2;
+  oneof payload {
+    ConnectRequest connect_req = 3;
+    ConnectResponse connect_resp = 4;
+    PermissionGrant permission_grant = 5;
+    VideoConfig video_config = 6;
+    VideoConfigAck video_config_ack = 7;
+    TelemetryReport telemetry = 8;
+    InputEvent input = 9;
+    ClipboardInspectRequest clip_inspect_req = 10;
+    ClipboardInspectResponse clip_inspect_resp = 11;
+    ClipboardSyncRequest clip_sync_req = 12;
+    ClipboardSyncEvent clip_sync_event = 13;
+    bool keepalive = 14;
+    MediaFeedback media_feedback = 15;
+    ChannelSwitchRequest channel_switch_req = 16;
+    RecoveryPrompt recovery_prompt = 17;
+    RecoveryDecision recovery_decision = 18;
+  }
+}
