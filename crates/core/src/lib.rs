@@ -497,7 +497,7 @@ mod tests {
         payload.insert("pin", JsonValue::Str("7392".into())).unwrap();
         let env = Envelope::new("connect", 7, 1_700_000_000_000_000, payload);
         let bytes = FrameCodec::encode(&env).unwrap();
-        assert_eq!(&bytes[0..4], &(bytes.len() - 4).to_be_bytes());
+        assert_eq!(&bytes[0..4], &((bytes.len() - 4) as u32).to_be_bytes());
         let (decoded, consumed) = FrameCodec::decode_one(&bytes).unwrap().unwrap();
         assert_eq!(consumed, bytes.len());
         assert_eq!(decoded, env);
@@ -513,7 +513,10 @@ mod tests {
         txt.insert(TXT_OS.into(), "win/10.0".into());
         txt.insert(TXT_CAPS.into(), "agent,ctrl,clip".into());
         txt.insert(TXT_TTL.into(), "60".into());
+        txt.insert(TXT_VERSION.into(), PROTOCOL_VERSION.to_string());
+        txt.insert(TXT_FINGERPRINT.into(), "ab12cd34".into());
         let dev = DeviceInfo::from_txt(&txt, "office.local", DEFAULT_PORT).unwrap();
+        assert_eq!(dev.fingerprint, "ab12cd34");
         assert_eq!(dev.txt_map(), txt);
         assert_eq!(dev.caps.len(), 3);
     }
