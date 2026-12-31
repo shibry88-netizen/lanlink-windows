@@ -39,7 +39,14 @@ UsedUserAreasWarning=no
 SetupLogging=yes
 
 [Languages]
-Name: "chinesesimple"; MessagesFile: "compiler:Languages\ChineseSimple.isl"
+; 简体中文语言文件自 Inno Setup 6.7.1 起随官方发行；若本目录未提供（旧版本或离线构建），回退英文语言文件，
+; 其余可见文案仍由下方 [Messages]/[Tasks] 的中文覆盖项提供。
+#define ChineseIslFile AddBackslash(SourcePath) + "ChineseSimplified.isl"
+#if FileExists(ChineseIslFile)
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
+#else
+Name: "english"; MessagesFile: "compiler:Default.isl"
+#endif
 
 [Messages]
 SetupWindowTitle=安装 {#MyAppName} {#MyAppVersion}

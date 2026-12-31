@@ -49,6 +49,16 @@ jobs:
       - name: Build release binary
         run: cargo build --workspace --release
 
+      - name: Fetch Simplified Chinese language file (optional)
+        shell: pwsh
+        run: |
+          $dest = "installer\ChineseSimplified.isl"
+          try {
+            Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile $dest
+            Write-Host "Downloaded $dest"
+          } catch {
+            Write-Warning "Chinese language file unavailable, installer falls back to English messages: $_"
+          }
       - name: Build installer with Inno Setup 6
         shell: pwsh
         run: |

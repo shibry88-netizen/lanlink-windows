@@ -17,6 +17,9 @@ if not exist "%~dp0defaults.toml" (
   echo [ERROR] defaults.toml missing.
   exit /b 1
 )
+if not exist "%~dp0ChineseSimplified.isl" (
+  powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl' -OutFile '%~dp0ChineseSimplified.isl' } catch { exit 0 }" >nul 2>&1
+)
 echo [BUILD] Compiling LanLink installer...
 "%ISCC%" "%~dp0LanLink.iss"
 if errorlevel 1 (
