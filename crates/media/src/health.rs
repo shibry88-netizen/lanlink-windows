@@ -2,6 +2,7 @@
 //! 关键约束：用户原设置（preferred_level）永不被降级覆盖；网络恢复后必须弹出确认弹窗，
 //! 仅在用户明确确认后才恢复到原分辨率与刷新率。
 
+use crate::now_ms;
 use crate::rtx::MediaFeedback;
 use lanlink_core::TIERS;
 
@@ -27,7 +28,7 @@ pub enum HealthState {
     Restoring,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RecoveryPromptData {
     pub prompt_id: u32,
     pub preferred_level: u32,
@@ -38,7 +39,7 @@ pub struct RecoveryPromptData {
     pub rtt_ms: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HealthAction {
     None,
     Downgrade { from: u32, to: u32, reason: String },

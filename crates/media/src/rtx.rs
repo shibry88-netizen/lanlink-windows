@@ -123,7 +123,7 @@ impl NackTracker {
     pub fn on_tick(&mut self, now_ms: u64) -> (Vec<u16>, Vec<u16>) {
         let mut expired = Vec::new();
         for (&seq, (first_seen, retries)) in self.pending.iter() {
-            if now_ms.saturating_sub(first_seen) >= RTX_DEADLINE_MS
+            if now_ms.saturating_sub(*first_seen) >= RTX_DEADLINE_MS
                 || *retries >= RTX_MAX_RETRIES
             {
                 expired.push(seq);
@@ -150,7 +150,7 @@ impl NackTracker {
             .filter(|(_, (first_seen, retries))| {
                 now_ms.saturating_sub(*first_seen) >= self.wait_ms && *retries < RTX_MAX_RETRIES
             })
-            .map(|(&seq, (first_seen, _))| (seq, first_seen))
+            .map(|(&seq, &(first_seen, _))| (seq, first_seen))
             .collect();
         if candidates.is_empty() { return Vec::new(); }
         candidates.sort_by_key(|x| x.1);
