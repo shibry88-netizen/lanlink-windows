@@ -314,11 +314,13 @@ mod tests {
         assert_eq!(tx.send_frame(&frame, 90_000).unwrap(), 3);
         tx.send_audio_frame(&[0xF8, 0xFF, 0xFE], 48_000).unwrap();
         let mut got = Vec::new();
+        // SPS/PPS 由重组器内部吸收（不产出帧），仅 IDR 作为完整帧返回；
+        // 首次调用会连续读包直到凑齐一帧，后续调用读走音频包后超时返回 None。
         for _ in 0..3 {
             if let Some(f) = rx.recv_frame().unwrap() { got.push(f); }
         }
-        assert_eq!(got.len(), 3);
-        assert_eq!(got[2][4..], frame[16..]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0][4..], frame[20..]);
         assert_eq!(rx.recv_audio_frame(), Some(vec![0xF8, 0xFF, 0xFE]));
     }
 }
