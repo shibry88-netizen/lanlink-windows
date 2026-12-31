@@ -108,7 +108,7 @@ impl SrtpContext {
     /// 保护一个完整 RTP 包，返回带 10 字节认证标签的 SRTP 包。
     pub fn protect(&mut self, rtp: &[u8]) -> Result<Vec<u8>, MediaError> {
         let (hdr, off) = RtpHeader::parse(rtp)?;
-        if hdr.payload_type != crate::rtp::RTP_PT_H264 {
+        if hdr.payload_type != crate::rtp::RTP_PT_H264 && hdr.payload_type != crate::rtp::RTP_PT_OPUS {
             return Err(MediaError::Malformed(format!("不支持的 RTP PT {}", hdr.payload_type)));
         }
         if let Some(prev) = self.tx_seq {

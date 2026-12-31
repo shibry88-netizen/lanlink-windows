@@ -277,12 +277,16 @@ mod tests {
         // 单指标不足 2s 不降档
         h.update(&HealthMetrics { loss_ratio: 0.04, ..good() }, t0 + 1000);
         assert_eq!(h.active_level, 3);
-        // 多指标持续 2s -> 降档到 L2（保 1080p 分辨率，降到 30fps）
-        let mut act = HealthAction::None;
-        for t in (t0 + 2000..=t0 + 4000).step_by(1000) {
-            act = h.update(&bad(), t);
+        // 启动保护 3s（t0+3000 结束）+ 多指标持续 2s -> t0+5000 降档到 L2（保 1080p 分辨率，降到 30fps）
+        let mut downgrade = None;
+        for t in (t0 + 2000..=t0 + 6000).step_by(1000) {
+            let act = h.update(&bad(), t);
+            if matches!(act, HealthAction::Downgrade { .. }) {
+                downgrade = Some(act);
+                break;
+            }
         }
-        assert_eq!(act, HealthAction::Downgrade { from: 3, to: 2, reason: "bwe+loss+rtt_jitter".into() });
+        assert_eq!(downgrade, Some(HealthAction::Downgrade { from: 3, to: 2, reason: "bwe+loss+rtt_jitter".into() }));
         assert_eq!(h.preferred_level, 3, "用户原设置不得被降级覆盖");
         assert_eq!(h.active_level, 2);
 

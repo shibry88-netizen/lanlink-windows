@@ -195,24 +195,34 @@ mod tests {
     use super::*;
     use crate::crypto::x25519;
 
-    fn keys() -> DtlsKeys {
+    /// 返回 (客户端密钥, 服务端密钥)：客户端发送方向 == 服务端接收方向。
+    fn key_pair() -> (DtlsKeys, DtlsKeys) {
         let a = [1u8; 32];
         let b = [2u8; 32];
-        let shared = x25519(&a, &x25519(&b, &[9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]));
-        derive_dtls_keys(&shared, &[3u8; 32], true)
+        let base = [9u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let shared = x25519(&a, &x25519(&b, &base));
+        let salt = [3u8; 32];
+        (derive_dtls_keys(&shared, &salt, true), derive_dtls_keys(&shared, &salt, false))
     }
 
     #[test]
     fn seal_open_and_replay() {
-        let k = keys();
-        let pkt = seal(RECORD_APPLICATION, 0, 7, b"hello media", &k.tx_enc, &k.tx_mac, &k.tx_iv).unwrap();
+        let (client, server) = key_pair();
+        let pkt = seal(RECORD_APPLICATION, 0, 7, b"hello media",
+                       &client.tx_enc, &client.tx_mac, &client.tx_iv).unwrap();
         let mut w = ReplayWindow::default();
-        let rec = open(&pkt, 0, &k.rx_enc, &k.rx_mac, &k.rx_iv, &mut w).unwrap();
+        let rec = open(&pkt, 0, &server.rx_enc, &server.rx_mac, &server.rx_iv, &mut w).unwrap();
         assert_eq!(rec.plaintext, b"hello media");
-        assert!(matches!(open(&pkt, 0, &k.rx_enc, &k.rx_mac, &k.rx_iv, &mut w), Err(MediaError::Replay(_))));
+        assert!(matches!(
+            open(&pkt, 0, &server.rx_enc, &server.rx_mac, &server.rx_iv, &mut w),
+            Err(MediaError::Replay(_))
+        ));
         // 篡改密文必须认证失败
         let mut bad = pkt.clone();
         bad[HEADER_LEN] ^= 1;
-        assert!(matches!(open(&bad, 0, &k.rx_enc, &k.rx_mac, &k.rx_iv, &mut w), Err(MediaError::Crypto(_))));
+        assert!(matches!(
+            open(&bad, 0, &server.rx_enc, &server.rx_mac, &server.rx_iv, &mut w),
+            Err(MediaError::Crypto(_))
+        ));
     }
 }

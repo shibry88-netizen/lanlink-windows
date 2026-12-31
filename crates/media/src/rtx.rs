@@ -2,7 +2,7 @@
 //! 视频与音频各自维护独立序号空间与 NackTracker。
 
 use crate::dtls::MediaError;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const NACK_MAX_SEQS: usize = 64;
 pub const NACK_WAIT_MS: u64 = 30;
@@ -74,6 +74,7 @@ impl RtxCache {
 pub struct NackTracker {
     expected: u16,
     pending: HashMap<u16, (u64, u8)>, // seq -> (first_seen_ms, retries)
+    buffered: HashSet<u16>,           // 乱序提前到达、等待空缺补齐的包
     last_nack_ms: u64,
     wait_ms: u64,
     interval_ms: u64,
@@ -85,7 +86,7 @@ pub struct NackTracker {
 impl NackTracker {
     pub fn new(expected: u16, wait_ms: u64, interval_ms: u64) -> Self {
         Self {
-            expected, pending: HashMap::new(), last_nack_ms: 0,
+            expected, pending: HashMap::new(), buffered: HashSet::new(), last_nack_ms: 0,
             wait_ms, interval_ms, recovered: 0, lost: 0, received: 0,
         }
     }
@@ -94,14 +95,16 @@ impl NackTracker {
     pub fn on_packet(&mut self, seq: u16, now_ms: u64) -> Result<Vec<u16>, MediaError> {
         self.received = self.received.saturating_add(1);
         if self.pending.remove(&seq).is_some() {
+            // 该包此前被判定缺失并已请求重传，属于 NACK 后成功恢复
             self.recovered = self.recovered.saturating_add(1);
         }
         if seq == self.expected {
             self.expected = self.expected.wrapping_add(1);
             self.advance_contiguous();
         } else {
-            let forward = seq.wrapping_sub(self.expected) as u16;
-            if forward > 0 && forward as usize <= NACK_MAX_SEQS {
+            let forward = seq.wrapping_sub(self.expected);
+            if forward > 0 && (forward as usize) <= NACK_MAX_SEQS {
+                self.buffered.insert(seq);
                 // 记录 expected..seq 之间所有缺失包
                 for i in 0..forward {
                     let missing = self.expected.wrapping_add(i);
@@ -112,9 +115,9 @@ impl NackTracker {
         Ok(self.maybe_nack(now_ms))
     }
 
+    /// 连续推进 expected，跳过此前乱序到达并缓存的包（不计入 NACK 恢复数）。
     fn advance_contiguous(&mut self) {
-        while let Some((_ts, _r)) = self.pending.remove(&self.expected) {
-            self.recovered = self.recovered.saturating_add(1);
+        while self.buffered.remove(&self.expected) {
             self.expected = self.expected.wrapping_add(1);
         }
     }
@@ -129,14 +132,16 @@ impl NackTracker {
                 expired.push(seq);
             }
         }
+        expired.sort_unstable();
         for seq in &expired {
             self.pending.remove(seq);
+            self.buffered.remove(seq);
             self.lost = self.lost.saturating_add(1);
         }
-        // 推进 expected 越过已放弃的包
-        for _ in 0..NACK_MAX_SEQS {
+        // 推进 expected 越过已放弃或已提前到达的包
+        for _ in 0..=NACK_MAX_SEQS {
             if self.pending.contains_key(&self.expected) { break; }
-            if expired.contains(&self.expected) {
+            if expired.contains(&self.expected) || self.buffered.remove(&self.expected) {
                 self.expected = self.expected.wrapping_add(1);
             } else { break; }
         }

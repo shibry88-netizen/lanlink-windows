@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn fu_a_fragment_reassemble() {
-        let nalu: Vec<u8> = std::iter::once(0x65u8).chain(std::iter::repeat(0xAB).take(400)).collect();
+        let nalu: Vec<u8> = std::iter::once(0x65u8).chain(std::iter::repeat(0xAB).take(3000)).collect();
         let mut seq = 10u16;
         let packets = packetize_nalu(&nalu, &mut seq, 1234, 7, 1200).unwrap();
         assert!(packets.len() > 1);
