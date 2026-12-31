@@ -69,8 +69,10 @@ pub struct MediaChannel {
     audio_nack: NackTracker,
     pending_audio: VecDeque<Vec<u8>>,
     out_nack: Vec<u16>,
-    seen_frames: HashSet<(u32, u32)>,
-    seen_order: VecDeque<(u32, u32)>,
+    seen_frames: HashSet<(u32, u32, u32)>,
+    seen_order: VecDeque<(u32, u32, u32)>,
+    seen_ts: u32,
+    seen_idx: u32,
     channel_id: u32,
     force_keyframe: bool,
     buf: Vec<u8>,
@@ -95,6 +97,7 @@ impl MediaChannel {
             audio_nack: NackTracker::new(1, NACK_WAIT_MS, NACK_INTERVAL_MS),
             pending_audio: VecDeque::new(), out_nack: Vec::new(),
             seen_frames: HashSet::new(), seen_order: VecDeque::new(),
+            seen_ts: u32::MAX, seen_idx: 0,
             channel_id, force_keyframe: true, buf: vec![0u8; 65535],
         })
     }
@@ -225,7 +228,7 @@ impl MediaChannel {
         }
     }
 
-    fn mark_seen(&mut self, key: (u32, u32)) -> bool {
+    fn mark_seen(&mut self, key: (u32, u32, u32)) -> bool {
         if self.seen_frames.contains(&key) { return false; }
         self.seen_frames.insert(key);
         self.seen_order.push_back(key);
@@ -272,7 +275,16 @@ impl MediaChannel {
                 self.out_nack.extend(nack); // 由上层经加密控制信道发送给发送端
             }
             if let Some(nalu) = self.reassembler.push(&rtp[off..], hdr.seq)? {
-                if !self.mark_seen((hdr.timestamp, VIDEO_SSRC)) { continue; } // 切换双发去重
+                // 切换双发去重：同一帧的 SPS/PPS/IDR 共享 RTP 时间戳，按时间戳内的 NALU 序号区分
+                let idx = if hdr.timestamp == self.seen_ts {
+                    self.seen_idx = self.seen_idx.wrapping_add(1);
+                    self.seen_idx
+                } else {
+                    self.seen_ts = hdr.timestamp;
+                    self.seen_idx = 0;
+                    0
+                };
+                if !self.mark_seen((hdr.timestamp, VIDEO_SSRC, idx)) { continue; }
                 let mut frame = Vec::with_capacity(4 + nalu.len());
                 frame.extend_from_slice(&[0, 0, 0, 1]);
                 frame.extend_from_slice(&nalu);
@@ -314,13 +326,14 @@ mod tests {
         assert_eq!(tx.send_frame(&frame, 90_000).unwrap(), 3);
         tx.send_audio_frame(&[0xF8, 0xFF, 0xFE], 48_000).unwrap();
         let mut got = Vec::new();
-        // SPS/PPS 由重组器内部吸收（不产出帧），仅 IDR 作为完整帧返回；
-        // 首次调用会连续读包直到凑齐一帧，后续调用读走音频包后超时返回 None。
+        // 每个 NALU（SPS/PPS/IDR）各产出一帧 Annex-B，同一时间戳内按 NALU 序号去重
         for _ in 0..3 {
             if let Some(f) = rx.recv_frame().unwrap() { got.push(f); }
         }
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0][4..], frame[20..]);
+        assert_eq!(got.len(), 3);
+        assert_eq!(&got[0][4..9], &frame[4..9]);   // SPS（Annex-B 边界含一个尾部 0 字节）
+        assert_eq!(got[1][4], 0x68);               // PPS
+        assert_eq!(&got[2][4..], &frame[20..]);    // IDR NALU
         assert_eq!(rx.recv_audio_frame(), Some(vec![0xF8, 0xFF, 0xFE]));
     }
 }
