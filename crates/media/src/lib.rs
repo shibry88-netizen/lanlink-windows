@@ -334,6 +334,8 @@ mod tests {
         assert_eq!(&got[0][4..9], &frame[4..9]);   // SPS（Annex-B 边界含一个尾部 0 字节）
         assert_eq!(got[1][4], 0x68);               // PPS
         assert_eq!(&got[2][4..], &frame[20..]);    // IDR NALU
+        // 音频包排在视频包之后：再调一次 recv_frame 读空套接字（超时返回 None），音频进入缓存
+        assert!(rx.recv_frame().unwrap().is_none());
         assert_eq!(rx.recv_audio_frame(), Some(vec![0xF8, 0xFF, 0xFE]));
     }
 }
