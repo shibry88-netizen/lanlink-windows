@@ -10,7 +10,7 @@ use lanlink_media::{
     rtp::DEFAULT_MTU,
     rtx::MediaFeedback,
     switch::{ChannelSwitcher, SwitchAction},
-    MediaChannel, MediaSession, RTP_PT_OPUS,
+    MediaChannel, MediaSession,
 };
 use std::env;
 use std::fs;
@@ -242,7 +242,7 @@ fn run_session(
     let mut freeze_count = 0u32;
     let mut rendered_fps = 60u32;
     let mut encode_ms = 8.0f64;
-    let mut decode_ms = 6.0f64;
+    let mut decode_ms = 6u32;
     let mut loss_ratio = 0.0f64;
 
     loop {
@@ -358,7 +358,7 @@ fn run_session(
         // 3) 周期发送 RTX/NACK 与弱网观测反馈
         if now.saturating_sub(last_fb_ms) >= 100 {
             last_fb_ms = now;
-            let mut fb = primary.poll_video_feedback(rtt_ms, jitter_ms, rendered_fps, decode_ms as u32);
+            let mut fb = primary.poll_video_feedback(rtt_ms, jitter_ms, rendered_fps, decode_ms);
             fb.loss_ratio = loss_ratio;
             fb.bwe_bps = bwe_bps;
             fb.freeze_count = freeze_count;

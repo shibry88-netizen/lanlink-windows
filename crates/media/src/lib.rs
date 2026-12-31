@@ -10,7 +10,7 @@ pub mod srtp;
 pub mod switch;
 
 use dtls::{DtlsKeys, MediaError, ReplayWindow, RECORD_APPLICATION};
-use rtp::{build_rtp, split_annex_b, NaluReassembler, RtpHeader, DEFAULT_MTU};
+use rtp::{build_rtp, split_annex_b, NaluReassembler, RtpHeader};
 use srtp::SrtpKeys;
 use rtx::{MediaFeedback, NackTracker, RtxCache, NACK_INTERVAL_MS, NACK_WAIT_MS, RTX_MAX_CACHE};
 use std::collections::{HashSet, VecDeque};
@@ -273,6 +273,7 @@ impl MediaChannel {
 mod tests {
     use super::*;
     use crate::crypto::x25519;
+    use crate::rtp::DEFAULT_MTU;
 
     fn pair() -> (MediaChannel, MediaChannel) {
         let a_priv = [3u8; 32];
@@ -282,7 +283,7 @@ mod tests {
         let sess_a = MediaSession::new(&shared, &DUMMY_SALT, true);
         let sess_b = MediaSession::new(&shared, &DUMMY_SALT, false);
         let mut tx = MediaChannel::bind("127.0.0.1:0", sess_a, DEFAULT_MTU, 1).unwrap();
-        let mut rx = MediaChannel::bind("127.0.0.1:0", sess_b, DEFAULT_MTU, 1).unwrap();
+        let rx = MediaChannel::bind("127.0.0.1:0", sess_b, DEFAULT_MTU, 1).unwrap();
         tx.connect(rx.local_addr().unwrap());
         (tx, rx)
     }

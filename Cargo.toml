@@ -11,8 +11,6 @@ members = [
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-authors = ["LanLink Contributors"]
-description = "LAN device interconnect and remote control"
 
 [profile.release]
 opt-level = 3
