@@ -103,7 +103,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 发布 Job 未检出代码，显式指定 --repo 以免 gh 依赖当前目录的 git 仓库
           gh release create "${GITHUB_REF_NAME}" \
             dist/lanlink-agent.exe dist/LanLink-Setup-*.exe \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "LanLink Windows ${GITHUB_REF_NAME}" \
             --generate-notes
