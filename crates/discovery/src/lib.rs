@@ -292,13 +292,100 @@ pub struct MdnsDaemon {
     handle: Option<JoinHandle<()>>,
 }
 
+/// 绑定 mDNS（UDP 5353）套接字。
+/// Windows 上 5353 通常已被系统 DNS Client / Bonjour 等占用且默认独占，必须显式设置
+/// `SO_REUSEADDR` 后再 bind；std 的 `UdpSocket::bind` 无法在 bind 前设置该选项，
+/// 因此 Windows 目标直接用 WinSock 创建套接字并转换为 std 类型。
+fn bind_mdns_socket() -> io::Result<UdpSocket> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::os::windows::io::FromRawSocket;
+
+        #[repr(C)]
+        struct SockAddrIn {
+            sin_family: u16,
+            sin_port: u16,
+            sin_addr: u32,
+            sin_zero: [u8; 8],
+        }
+
+        #[link(name = "ws2_32")]
+        extern "system" {
+            fn WSAStartup(version_requested: u16, data: *mut u8) -> i32;
+            fn socket(af: i32, ty: i32, protocol: i32) -> usize;
+            fn setsockopt(s: usize, level: i32, optname: i32, optval: *const c_void, optlen: i32) -> i32;
+            fn bind(s: usize, name: *const SockAddrIn, namelen: i32) -> i32;
+            fn closesocket(s: usize) -> i32;
+            fn WSAGetLastError() -> i32;
+        }
+
+        const AF_INET: i32 = 2;
+        const SOCK_DGRAM: i32 = 2;
+        const IPPROTO_UDP: i32 = 17;
+        const SOL_SOCKET: i32 = 0xFFFF;
+        const SO_REUSEADDR: i32 = 0x0004;
+        const INVALID_SOCKET: usize = !0usize;
+
+        unsafe {
+            let mut wsa_data = [0u8; 512];
+            let _ = WSAStartup(0x0202, wsa_data.as_mut_ptr());
+            let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if s == INVALID_SOCKET {
+                return Err(io::Error::from_raw_os_error(WSAGetLastError()));
+            }
+            let one: i32 = 1;
+            if setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
+                          &one as *const i32 as *const c_void, 4) != 0 {
+                let err = io::Error::from_raw_os_error(WSAGetLastError());
+                closesocket(s);
+                return Err(err);
+            }
+            let addr = SockAddrIn {
+                sin_family: AF_INET as u16,
+                sin_port: MDNS_PORT.to_be(),
+                sin_addr: 0, // INADDR_ANY
+                sin_zero: [0u8; 8],
+            };
+            if bind(s, &addr, std::mem::size_of::<SockAddrIn>() as i32) != 0 {
+                let err = io::Error::from_raw_os_error(WSAGetLastError());
+                closesocket(s);
+                return Err(err);
+            }
+            Ok(UdpSocket::from_raw_socket(s as _))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT))
+    }
+}
+
+/// 探测本机默认路由出口 IPv4，用于在公告中写入手机可直接连接的局域网地址。
+pub fn detect_local_ipv4() -> Ipv4Addr {
+    for target in ["8.8.8.8:80", "192.168.0.1:80", "10.0.0.1:80", "172.16.0.1:80"] {
+        if let Ok(sock) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
+            if sock.connect(target).is_ok() {
+                if let Ok(SocketAddr::V4(local)) = sock.local_addr() {
+                    let ip = *local.ip();
+                    if !ip.is_loopback() && !ip.is_unspecified() {
+                        return ip;
+                    }
+                }
+            }
+        }
+    }
+    Ipv4Addr::LOCALHOST
+}
+
 impl MdnsDaemon {
     pub fn start(info: DeviceInfo, sender: Sender<DeviceInfo>) -> Result<Self, DiscoveryError> {
-        let sock = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT))?;
+        let sock = bind_mdns_socket()?;
         sock.set_multicast_loop_v4(true)?;
         sock.set_multicast_ttl_v4(1)?;
         sock.join_multicast_v4(&MDNS_GROUP, &Ipv4Addr::UNSPECIFIED)?;
         sock.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let adv_ip = detect_local_ipv4();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = stop.clone();
         let handle = thread::spawn(move || {
@@ -308,7 +395,7 @@ impl MdnsDaemon {
             let mut buf = [0u8; 65535];
             while !flag.load(std::sync::atomic::Ordering::Relaxed) {
                 if last_announce.elapsed() >= Duration::from_secs(30) {
-                    let packet = build_announcement(&info, Ipv4Addr::LOCALHOST, 120);
+                    let packet = build_announcement(&info, adv_ip, 120);
                     let _ = sock.send_to(&packet, target);
                     last_announce = Instant::now();
                 }

@@ -514,8 +514,14 @@ fn run(args: &Args) -> Result<(), String> {
 
     let info = make_device(&name, &device_id, &device_id[..8]);
     let (tx, rx) = mpsc::channel();
-    let discovery = MdnsDaemon::start(info, tx)
-        .map_err(|e| format!("无法启动 mDNS（端口 {} 可能被占用）: {}", lanlink_discovery::MDNS_PORT, e))?;
+    // mDNS 端口被系统 mDNS 服务占用或防火墙拦截时不阻断启动：控制面仍可直连
+    let discovery = match MdnsDaemon::start(info, tx) {
+        Ok(d) => Some(d),
+        Err(e) => {
+            eprintln!("[发现] 无法启动 mDNS: {}；本机仍可运行，手机端可通过 IP 直连", e);
+            None
+        }
+    };
 
     let listener = TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("无法监听端口 {}: {}", port, e))?;
@@ -525,6 +531,7 @@ fn run(args: &Args) -> Result<(), String> {
     install_ctrl_handler(shutdown.clone());
 
     println!("{} 已启动 · 设备名: {} · 局域网端口: {}", APP_NAME, name, port);
+    println!("本机局域网地址: {}", lanlink_discovery::detect_local_ipv4());
     println!("配对 PIN: {}  （仅在同一 Wi-Fi 下可见，不经过公网）", pin);
     println!("按 Ctrl+C 退出");
 
@@ -622,9 +629,33 @@ fn main() {
     }
     if let Err(e) = run(&args) {
         eprintln!("启动失败: {}", e);
+        notify_fatal(&format!("LanLink 启动失败:\n{}\n\n详细信息见控制台输出。", e));
         std::process::exit(1);
     }
 }
+
+/// 双击启动且初始化失败时，用系统弹窗替代控制台一闪而过，便于用户看到原因。
+#[cfg(windows)]
+fn notify_fatal(message: &str) {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(hwnd: *mut c_void, text: *const u16, caption: *const u16, utype: u32) -> i32;
+    }
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    let text = wide(message);
+    let caption = wide("LanLink");
+    const MB_OK: u32 = 0x0;
+    const MB_ICONERROR: u32 = 0x10;
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(not(windows))]
+fn notify_fatal(_message: &str) {}
 
 // ============================================================ Win32 输入注入（真实 FFI 声明）
 
