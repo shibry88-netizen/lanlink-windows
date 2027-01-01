@@ -3,7 +3,7 @@
 ; 构建：installer\build_installer.bat
 
 #define MyAppName "LanLink"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "lanlink-agent.exe"
 #define MyAppId "{{8F3A1C20-6D4E-4B7A-9C31-2E5F7A8B9D01}}"
 

@@ -26,5 +26,5 @@ if errorlevel 1 (
   echo [ERROR] ISCC failed.
   exit /b 1
 )
-echo [OK] Output: %~dp0output\LanLink-Setup-1.0.0.exe
+echo [OK] Output: %~dp0output\LanLink-Setup-1.0.1.exe
 endlocal
